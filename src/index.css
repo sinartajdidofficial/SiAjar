@@ -1,0 +1,231 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/700.css";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Kertas krem & tinta gelap — gaya "Mori" */
+  --color-paper: #f6f3e9;
+  --color-white: #fbf9f2;
+
+  /* Aksen utama: tinta gelap (bukan warna) */
+  --color-indigo-50: #f0ecdf;
+  --color-indigo-100: #e7e0d0;
+  --color-indigo-200: #d2c9b5;
+  --color-indigo-300: #b2a891;
+  --color-indigo-400: #6e6757;
+  --color-indigo-500: #2a2721;
+  --color-indigo-600: #16150f;
+  --color-indigo-700: #111009;
+  --color-indigo-800: #0d0c08;
+  --color-indigo-900: #090805;
+
+  /* Netral: krem kertas */
+  --color-slate-50: #f0ecdf;
+  --color-slate-100: #e9e4d4;
+  --color-slate-200: #dbd4c1;
+  --color-slate-300: #b8af99;
+  --color-slate-400: #8c8472;
+  --color-slate-500: #6a6456;
+  --color-slate-600: #484438;
+  --color-slate-700: #2e2b23;
+  --color-slate-800: #1e1c16;
+  --color-slate-900: #15140f;
+
+  /* Aksen status — diturunkan dramatis agar senada dengan kertas */
+  --color-emerald-50: #edf0e3;
+  --color-emerald-100: #e2e8d1;
+  --color-emerald-200: #c9d6ae;
+  --color-emerald-300: #a9bb87;
+  --color-emerald-400: #86995f;
+  --color-emerald-500: #677a44;
+  --color-emerald-600: #4f5f35;
+  --color-emerald-700: #3c4828;
+  --color-emerald-800: #2f3920;
+
+  --color-amber-50: #f6f0de;
+  --color-amber-100: #ece1c4;
+  --color-amber-200: #dccca3;
+  --color-amber-300: #c6ae7b;
+  --color-amber-400: #ab9060;
+  --color-amber-500: #8b7247;
+  --color-amber-600: #6c5836;
+  --color-amber-700: #524328;
+  --color-amber-800: #413620;
+
+  --color-rose-50: #f5eae3;
+  --color-rose-100: #ecd8cd;
+  --color-rose-200: #dab9a9;
+  --color-rose-300: #c3957f;
+  --color-rose-400: #a87158;
+  --color-rose-500: #8a5640;
+  --color-rose-600: #6d4231;
+  --color-rose-700: #533227;
+
+  --color-sky-50: #edeff1;
+  --color-sky-100: #dfe4e8;
+  --color-sky-200: #c4ced6;
+  --color-sky-300: #9fafba;
+  --color-sky-400: #788a97;
+  --color-sky-500: #5b6b78;
+  --color-sky-600: #46545f;
+  --color-sky-700: #36424b;
+
+  --color-violet-50: #efeaee;
+  --color-violet-100: #e1d6df;
+  --color-violet-200: #cab8c8;
+  --color-violet-300: #ab94a9;
+  --color-violet-400: #8a728a;
+  --color-violet-500: #6c576c;
+  --color-violet-600: #524352;
+  --color-violet-700: #3d333d;
+
+  --color-teal-50: #e9efec;
+  --color-teal-100: #d8e4de;
+  --color-teal-200: #b6cac1;
+  --color-teal-500: #4c6456;
+  --color-teal-600: #3a4e43;
+  --color-teal-700: #2c3c33;
+
+  --color-orange-50: #f5edde;
+  --color-orange-100: #eedfc5;
+  --color-orange-200: #e0c9a2;
+  --color-orange-500: #886b40;
+  --color-orange-600: #6a5231;
+  --color-orange-700: #514026;
+
+  --color-pink-50: #f4e9e9;
+  --color-pink-100: #e9d6d7;
+  --color-pink-200: #d7b8ba;
+  --color-pink-500: #7f5c62;
+  --color-pink-600: #62474c;
+  --color-pink-700: #4a363a;
+
+  /* Sudut kotak ala Mori: kecil dan tegas */
+  --radius-md: 0.45rem;
+  --radius-lg: 0.55rem;
+  --radius-xl: 0.65rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 0.85rem;
+}
+
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+@utility desc {
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+
+@utility display {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+@utility ink-shadow {
+  box-shadow: 0 1px 2px rgba(21, 20, 15, 0.05);
+}
+
+@utility press {
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  overflow-x: clip;
+  font-family: var(--font-sans);
+  color: var(--color-slate-900);
+  background-color: var(--color-paper);
+  overscroll-behavior-y: none;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01", "cv01";
+}
+
+button {
+  font-family: inherit;
+}
+
+/* Semua "pill" dijadikan kotak bersudut kecil seperti tombol Mori */
+.rounded-full {
+  border-radius: 0.625rem;
+}
+
+/* Garis kotak: tipis dan bertinta */
+.border-slate-200 {
+  border-color: rgba(21, 20, 15, 0.82);
+}
+
+/* Kotak kecil di dalam kartu memakai garis lebih tipis agar tidak berat */
+.bg-white .border-slate-200 {
+  border-color: rgba(21, 20, 15, 0.18);
+}
+
+/* Garis pemisah di dalam kartu dibuat lebih lembut */
+.divide-slate-200 > :not(:last-child) {
+  border-color: rgba(21, 20, 15, 0.16);
+}
+
+/* Keep iOS from zooming when focusing inputs */
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: 16px;
+}
+
+@media (min-width: 640px) {
+  input,
+  select,
+  textarea {
+    font-size: 15px;
+  }
+}
+
+/* Remove number input spinners for a cleaner look on touch devices */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+input[type="date"],
+input[type="time"] {
+  min-height: 2.5rem;
+}
+
+/* Batang gulir di sisi kanan dihilangkan — gulir tetap jalan lewat sentuhan / roda mouse */
+html,
+body,
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
