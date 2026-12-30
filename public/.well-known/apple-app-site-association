@@ -1,0 +1,11 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["GANTI_TEAM_ID.GANTI_BUNDLE_ID"],
+        "components": [{ "/": "/*" }]
+      }
+    ]
+  }
+}
