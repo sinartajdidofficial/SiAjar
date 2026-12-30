@@ -383,6 +383,19 @@ function Gate() {
     }
   });
 
+  // Selama ada akun yang masuk, data yang ditampilkan adalah data akun itu —
+  // pilihan "tanpa akun" tidak berlaku lagi, dan setelah keluar akun layar
+  // masuk ditampilkan kembali (bukan data akun yang tadi).
+  useEffect(() => {
+    if (!sync.user) return;
+    setGuest(false);
+    try {
+      localStorage.removeItem(GUEST_KEY);
+    } catch {
+      /* abaikan */
+    }
+  }, [sync.user]);
+
   if (!sync.configured) return <Shell />;
   if (sync.authLoading) {
     return (
