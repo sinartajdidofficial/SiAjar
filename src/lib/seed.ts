@@ -116,6 +116,7 @@ export function emptyData(): AppData {
     programItems: [],
     lessonPlans: [],
     archives: [],
+    tombstones: [],
   };
 }
 

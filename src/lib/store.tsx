@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AppData } from "./types";
+import type { AppData, Tombstone } from "./types";
 import { emptyData } from "./seed";
 import {
   fileSyncSupported,
@@ -44,6 +44,7 @@ function normalize(raw: unknown): AppData {
     programItems: Array.isArray(r.programItems) ? r.programItems : [],
     lessonPlans: Array.isArray(r.lessonPlans) ? r.lessonPlans : [],
     archives: Array.isArray(r.archives) ? r.archives : [],
+    tombstones: Array.isArray(r.tombstones) ? r.tombstones : [],
   };
 }
 
@@ -73,6 +74,79 @@ function isEmptyData(d: AppData): boolean {
   );
 }
 
+/** Kumpulan data ber-id yang ikut disinkronkan ke database online */
+export const RECORD_TABLES = [
+  "classes",
+  "students",
+  "schedules",
+  "journals",
+  "attendance",
+  "assessments",
+  "grades",
+  "remedialPlans",
+  "calendarEvents",
+  "programItems",
+  "lessonPlans",
+  "archives",
+] as const;
+
+export type RecordTable = (typeof RECORD_TABLES)[number];
+
+/** Penanda hapus disimpan maksimal 60 hari agar tidak menumpuk */
+const TOMBSTONE_TTL = 60 * 24 * 60 * 60 * 1000;
+
+type SyncRecord = { id: string; updatedAt?: number };
+
+/**
+ * Memberi penanda sinkronisasi:
+ * - `updatedAt` pada data yang baru ditambah atau diubah,
+ * - catatan penghapusan (tombstone) untuk data yang dihapus,
+ * supaya perubahan itu bisa dikirim ke database online saat perangkat online.
+ */
+export function stampChanges(prev: AppData, next: AppData, now: number): AppData {
+  const tombstones: Tombstone[] = (next.tombstones ?? []).filter(
+    (t) => now - t.at < TOMBSTONE_TTL,
+  );
+
+  const addTombstone = (table: string, id: string) => {
+    if (!tombstones.some((t) => t.table === table && t.id === id)) {
+      tombstones.push({ table, id, at: now });
+    }
+  };
+
+  const clearTombstone = (table: string, id: string) => {
+    if (tombstones.length === 0) return;
+    for (let i = tombstones.length - 1; i >= 0; i--) {
+      if (tombstones[i].table === table && tombstones[i].id === id) tombstones.splice(i, 1);
+    }
+  };
+
+  for (const table of RECORD_TABLES) {
+    const prevList = prev[table] as SyncRecord[];
+    const nextList = next[table] as SyncRecord[];
+    const prevById = new Map(prevList.map((r) => [r.id, r]));
+    const nextIds = new Set(nextList.map((r) => r.id));
+
+    for (const rec of nextList) {
+      clearTombstone(table, rec.id);
+      const before = prevById.get(rec.id);
+      if (!before || JSON.stringify(before) !== JSON.stringify(rec)) {
+        rec.updatedAt = now;
+      }
+    }
+    for (const rec of prevList) {
+      if (!nextIds.has(rec.id)) addTombstone(table, rec.id);
+    }
+  }
+
+  if (JSON.stringify(prev.settings) !== JSON.stringify(next.settings)) {
+    next.settings.updatedAt = now;
+  }
+
+  next.tombstones = tombstones;
+  return next;
+}
+
 export type FileSyncStatus =
   | "unsupported"
   | "disconnected"
@@ -85,6 +159,8 @@ interface StoreValue {
   update: (recipe: (draft: AppData) => void) => void;
   replaceAll: (next: AppData) => void;
   resetAll: () => void;
+  /** Terapkan data hasil penggabungan dari database online (tanpa memberi penanda baru) */
+  adopt: (next: AppData) => void;
   savedAt: number;
   saveError: string | null;
   file: {
@@ -269,6 +345,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setFileError(null);
   }, []);
 
+  const adopt = useCallback((next: AppData) => setData(normalize(next)), []);
+
   const value: StoreValue = {
     data,
     savedAt,
@@ -280,10 +358,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ? structuredClone(prev)
             : (JSON.parse(JSON.stringify(prev)) as AppData);
         recipe(draft);
-        return draft;
+        return stampChanges(prev, draft, Date.now());
       }),
-    replaceAll: (next) => setData(normalize(next)),
-    resetAll: () => setData(emptyData()),
+    replaceAll: (next) => setData((prev) => stampChanges(prev, normalize(next), Date.now())),
+    resetAll: () => setData((prev) => stampChanges(prev, emptyData(), Date.now())),
+    adopt,
     file: {
       supported: fileStatus !== "unsupported",
       status: fileStatus,

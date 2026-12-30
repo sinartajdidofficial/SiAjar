@@ -10,7 +10,8 @@ export type Page =
   | "perangkat"
   | "arsip"
   | "pengaturan"
-  | "donasi";
+  | "donasi"
+  | "sinkron";
 
 export interface ClassRoom {
   id: ID;
@@ -19,6 +20,8 @@ export interface ClassRoom {
   level: string;
   color: string;
   note?: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export interface Student {
@@ -27,6 +30,8 @@ export interface Student {
   nis: string;
   gender: "L" | "P";
   classId: ID;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export interface ScheduleItem {
@@ -36,6 +41,8 @@ export interface ScheduleItem {
   start: string; // "07:30"
   end: string; // "09:00"
   note?: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export type AttStatus = "hadir" | "sakit" | "izin" | "alpa";
@@ -57,6 +64,8 @@ export interface JournalEntry {
   goal?: string;
   activity?: string;
   notes?: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export type AssessmentType = "Tugas" | "Ulangan Harian" | "UTS" | "UAS" | "Praktik" | "Proyek";
@@ -68,6 +77,8 @@ export interface Assessment {
   type: AssessmentType;
   date: string;
   weight: number;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export interface Grade {
@@ -75,6 +86,8 @@ export interface Grade {
   assessmentId: ID;
   studentId: ID;
   score: number;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 /** Catatan program remedial / pengayaan untuk satu kelas (nilai akhir) atau satu penilaian */
@@ -84,6 +97,8 @@ export interface RemedialPlan {
   /** "final" untuk nilai akhir, atau id penilaian */
   scopeId: string;
   note: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export type CalendarType = "awal" | "ujian" | "libur" | "kegiatan" | "akhir" | "lain";
@@ -95,6 +110,8 @@ export interface CalendarEvent {
   title: string;
   type: CalendarType;
   note?: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 /** Baris Prota & Prosem: satu unit/materi pembelajaran pada semester tertentu */
@@ -106,6 +123,8 @@ export interface ProgramItem {
   jp: number;
   month: string; // nama bulan pelaksanaan
   note?: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export interface LessonPlan {
@@ -120,6 +139,8 @@ export interface LessonPlan {
   steps?: string;
   assessment?: string;
   note?: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 /** Data mengajar yang ikut diarsipkan / dipulihkan */
@@ -144,6 +165,8 @@ export interface ArchiveRecord {
   semester: string;
   archivedAt: number;
   snapshot: TeachingData;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
 }
 
 export interface Settings {
@@ -160,10 +183,26 @@ export interface Settings {
   headmasterNip: string;
   /** Logo sekolah (data URL) */
   logo: string;
+  /** Penanda sinkronisasi: waktu terakhir diubah di perangkat (epoch ms) */
+  updatedAt?: number;
+}
+
+/**
+ * Penanda data yang sudah dihapus. Disimpan agar penghapusan bisa ikut
+ * dikirim ke database online (tanpa ini, data yang dihapus di HP akan
+ * muncul kembali saat sinkronisasi).
+ */
+export interface Tombstone {
+  /** nama kumpulan data, mis. "classes", "journals", "attendance" */
+  table: string;
+  id: ID;
+  /** waktu penghapusan (epoch ms) */
+  at: number;
 }
 
 export interface AppData extends TeachingData {
   version: number;
   settings: Settings;
   archives: ArchiveRecord[];
+  tombstones: Tombstone[];
 }
