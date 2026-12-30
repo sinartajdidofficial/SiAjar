@@ -20,10 +20,8 @@ import {
 } from "lucide-react";
 import { FeaturePreview, PREVIEW_LABELS, type PreviewKey } from "../components/FeaturePreview";
 
-interface InstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
+/** Berkas SiAjar.apk di root repositori GitHub */
+const APK_URL = "https://github.com/sinartajdidofficial/SiAjar/raw/main/SiAjar.apk";
 
 const FEATURES: { icon: LucideIcon; preview: PreviewKey; title: string; text: string }[] = [
   {
@@ -92,31 +90,16 @@ const FACTS: { icon: LucideIcon; label: string; value: string }[] = [
 ];
 
 export default function Landing() {
-  const [promptEvent, setPromptEvent] = useState<InstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [slide, setSlide] = useState(0);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
-    const onPrompt = (e: Event) => {
-      e.preventDefault();
-      setPromptEvent(e as InstallPromptEvent);
-    };
-    const onInstalled = () => {
-      setInstalled(true);
-      setPromptEvent(null);
-    };
-    window.addEventListener("beforeinstallprompt", onPrompt);
-    window.addEventListener("appinstalled", onInstalled);
     try {
       if (window.matchMedia("(display-mode: standalone)").matches) setInstalled(true);
     } catch {
       /* abaikan */
     }
-    return () => {
-      window.removeEventListener("beforeinstallprompt", onPrompt);
-      window.removeEventListener("appinstalled", onInstalled);
-    };
   }, []);
 
   useEffect(() => {
@@ -133,16 +116,6 @@ export default function Landing() {
     }, 5000);
     return () => window.clearInterval(id);
   }, [paused]);
-
-  const install = async () => {
-    if (promptEvent) {
-      await promptEvent.prompt();
-      const choice = await promptEvent.userChoice;
-      setPromptEvent(null);
-      if (choice.outcome === "accepted") return;
-    }
-    document.getElementById("pasang")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
 
   return (
     <div className="min-h-dvh bg-paper text-slate-900">
@@ -169,13 +142,15 @@ export default function Landing() {
             </a>
           </nav>
           {!installed && (
-            <button
-              type="button"
-              onClick={() => void install()}
+            <a
+              href={APK_URL}
+              download="SiAjar.apk"
+              rel="noopener"
+              aria-label="Unduh aplikasi SiAjar (APK)"
               className="press ml-auto inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] border border-slate-900 bg-slate-900 px-4 text-[13px] font-bold tracking-tight text-white hover:bg-slate-800 md:ml-2"
             >
               <Download size={15} /> Instal
-            </button>
+            </a>
           )}
         </div>
       </header>
@@ -404,13 +379,15 @@ export default function Landing() {
                   Buka Aplikasi <ArrowRight size={17} />
                 </a>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => void install()}
+                <a
+                  href={APK_URL}
+                  download="SiAjar.apk"
+                  rel="noopener"
+                  aria-label="Unduh aplikasi SiAjar (APK)"
                   className="press inline-flex h-13 items-center justify-center gap-2 rounded-[10px] border border-slate-900 bg-slate-900 px-6 text-[15px] font-bold tracking-tight text-white hover:bg-slate-800"
                 >
                   <Download size={17} /> Unduh Aplikasi
-                </button>
+                </a>
               )}
             </div>
           </div>
@@ -437,13 +414,15 @@ export default function Landing() {
                     Buka Aplikasi <ArrowRight size={17} />
                   </a>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => void install()}
+                  <a
+                    href={APK_URL}
+                    download="SiAjar.apk"
+                    rel="noopener"
+                    aria-label="Unduh aplikasi SiAjar (APK)"
                     className="press inline-flex h-13 items-center justify-center gap-2 rounded-[10px] border border-white bg-white px-6 text-[15px] font-bold tracking-tight text-slate-900 hover:bg-slate-100"
                   >
                     <Download size={17} /> Unduh Aplikasi
-                  </button>
+                  </a>
                 )}
               </div>
               <ul className="mt-8 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[12px] text-slate-300">
