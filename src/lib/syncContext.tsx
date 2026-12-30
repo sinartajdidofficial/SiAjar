@@ -93,7 +93,7 @@ export function authErrorMessage(message: string): string {
 }
 
 export function SyncProvider({ children }: { children: ReactNode }) {
-  const { data, savedAt, update, adopt } = useStore();
+  const { data, savedAt, update, adopt, ownerId, openAccount } = useStore();
   const [user, setUser] = useState<SyncUser | null>(null);
   const [authLoading, setAuthLoading] = useState(supabaseConfigured);
   const [online, setOnline] = useState(
@@ -111,6 +111,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   userRef.current = user;
   const updateRef = useRef(update);
   updateRef.current = update;
+  const ownerRef = useRef(ownerId);
+  ownerRef.current = ownerId;
   const syncingRef = useRef(false);
 
   /* ---------- pantau status internet ---------- */
@@ -168,16 +170,32 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     setStatus((prev) => (prev === "unconfigured" ? prev : "idle"));
   }, [user]);
 
+  /* ---------- satu akun = satu data ---------- */
+  const accountId = user?.id ?? null;
+  useEffect(() => {
+    if (authLoading) return;
+    if (ownerId === accountId) return;
+
+    const res = openAccount(accountId);
+
+    if (accountId && res.created) {
+      // Akun ini belum punya data di perangkat: mulai dari sinkron penuh agar
+      // seluruh data akun di database ikut terambil, bukan hanya perubahannya.
+      saveSyncMeta(accountId, {});
+      setLastSyncAt(null);
+    }
+  }, [accountId, authLoading, ownerId, openAccount]);
+
   /* ---------- nama akun otomatis mengisi "Nama guru" di Pengaturan ---------- */
   useEffect(() => {
-    if (!user) return;
+    if (!user || ownerId !== user.id) return;
     const name = user.name.trim();
     if (!name) return;
     if (dataRef.current.settings.teacherName.trim() !== "") return;
     updateRef.current((d) => {
       if (d.settings.teacherName.trim() === "") d.settings.teacherName = name;
     });
-  }, [user]);
+  }, [user, ownerId]);
 
   /* ---------- masuk / daftar / keluar ---------- */
   const signIn = useCallback(async (email: string, password: string): Promise<AuthResult> => {
@@ -234,6 +252,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const client = supabase;
     const currentUser = userRef.current;
     if (!client || !currentUser) return false;
+    // data akun ini belum dibuka di perangkat — jangan kirim data pemilik lain
+    if (ownerRef.current !== currentUser.id) return false;
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       setStatus("offline");
       return false;
@@ -247,6 +267,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       const meta = getSyncMeta(currentUser.id);
       const snapshot = dataRef.current;
       const result = await syncWithSupabase(currentUser.id, snapshot, meta);
+
+      // akun berganti saat sinkron berjalan — hasilnya dibuang
+      if (ownerRef.current !== currentUser.id) return false;
 
       if (dataRef.current === snapshot) {
         if (result.changed) adopt(result.data);
@@ -285,35 +308,35 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   /* ---------- pemicu otomatis ---------- */
   useEffect(() => {
-    if (!user) return;
+    if (!user || ownerId !== user.id) return;
     void syncNow();
-  }, [user, syncNow]);
+  }, [user, ownerId, syncNow]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || ownerId !== user.id) return;
     const id = window.setTimeout(() => {
       void syncNow();
     }, 2500);
     return () => window.clearTimeout(id);
-  }, [savedAt, user, syncNow]);
+  }, [savedAt, user, ownerId, syncNow]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || ownerId !== user.id) return;
     const id = window.setInterval(() => {
       void syncNow();
     }, 45000);
     return () => window.clearInterval(id);
-  }, [user, syncNow]);
+  }, [user, ownerId, syncNow]);
 
   useEffect(() => {
-    if (!user || !online) return;
+    if (!user || !online || ownerId !== user.id) return;
     void syncNow();
-  }, [online, user, syncNow]);
+  }, [online, user, ownerId, syncNow]);
 
   const pendingCount = useMemo(() => {
-    if (!user) return 0;
+    if (!user || ownerId !== user.id) return 0;
     return pendingCountOf(data, { lastSyncAt: lastSyncAt ?? undefined });
-  }, [data, user, lastSyncAt]);
+  }, [data, user, ownerId, lastSyncAt]);
 
   const value = useMemo<SyncContextValue>(
     () => ({

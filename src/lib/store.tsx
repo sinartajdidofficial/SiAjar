@@ -22,8 +22,37 @@ import {
   type FileHandleLike,
 } from "./fileSync";
 
+/** Data tamu (tanpa akun) dan data dari versi lama */
 const STORAGE_KEY = "siajar.data.v1";
 const LEGACY_STORAGE_KEY = "guruku.data.v1";
+
+/**
+ * Satu akun = satu kumpulan data: data setiap akun disimpan pada kuncinya
+ * sendiri di perangkat ini (`siajar.data.v1.<id-akun>`), sehingga akun guru
+ * yang satu tidak pernah membuka data milik akun guru yang lain.
+ */
+function storageKeyFor(userId: string | null): string {
+  return userId ? `${STORAGE_KEY}.${userId}` : STORAGE_KEY;
+}
+
+function readStored(key: string): AppData | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    return normalize(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, data: AppData): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function normalize(raw: unknown): AppData {
   const base = emptyData();
@@ -48,15 +77,9 @@ function normalize(raw: unknown): AppData {
   };
 }
 
+/** Data tamu yang tersimpan di perangkat ini (dipakai sebelum ada akun) */
 function loadData(): AppData {
-  try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (!raw) return emptyData();
-    return normalize(JSON.parse(raw));
-  } catch {
-    return emptyData();
-  }
+  return readStored(STORAGE_KEY) ?? readStored(LEGACY_STORAGE_KEY) ?? emptyData();
 }
 
 function isEmptyData(d: AppData): boolean {
@@ -156,6 +179,14 @@ export type FileSyncStatus =
 
 interface StoreValue {
   data: AppData;
+  /** akun pemilik data yang sedang dibuka (null = tanpa akun / data tamu) */
+  ownerId: string | null;
+  /**
+   * Buka kumpulan data milik akun ini (atau data tamu bila null).
+   * `created` true berarti akun ini belum punya data di perangkat, sehingga
+   * sinkronisasi penuh perlu dilakukan agar data akun di database terambil.
+   */
+  openAccount: (userId: string | null) => { created: boolean };
   update: (recipe: (draft: AppData) => void) => void;
   replaceAll: (next: AppData) => void;
   resetAll: () => void;
@@ -186,6 +217,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const dataRef = useRef(data);
   dataRef.current = data;
+
+  // pemilik data yang sedang dibuka (null = data tamu) beserta kunci
+  // penyimpanan yang sedang dipakai di perangkat ini
+  const [ownerId, setOwnerId] = useState<string | null>(null);
+  const ownerRef = useRef<string | null>(null);
+  const storageKeyRef = useRef<string>(STORAGE_KEY);
 
   const [fileStatus, setFileStatus] = useState<FileSyncStatus>(() =>
     fileSyncSupported() ? "disconnected" : "unsupported",
@@ -245,7 +282,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      localStorage.setItem(storageKeyRef.current, JSON.stringify(data));
       setSaveError(null);
       setSavedAt(Date.now());
     } catch {
@@ -347,8 +384,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const adopt = useCallback((next: AppData) => setData(normalize(next)), []);
 
+  /**
+   * Buka kumpulan data milik akun ini. Dipanggil setiap kali akun yang masuk
+   * berganti (termasuk keluar akun), sehingga data tiap akun terpisah:
+   * data pemilik sebelumnya disimpan ke kuncinya sendiri lebih dulu, lalu
+   * data akun yang baru dibaca dari kuncinya.
+   */
+  const openAccount = useCallback((userId: string | null): { created: boolean } => {
+    if (ownerRef.current === userId) return { created: false };
+
+    // simpan data pemilik sebelumnya ke kuncinya sendiri
+    if (dataRef.current) writeStored(storageKeyRef.current, dataRef.current);
+
+    const nextKey = storageKeyFor(userId);
+    let next = readStored(nextKey);
+    let created = false;
+
+    if (!next && userId) {
+      // Akun ini belum pernah membuka data di perangkat ini. Data tamu
+      // (data offline yang dipakai sebelum masuk akun) diambil alih bila
+      // masih ada isinya; setelah diambil alih, simpanan tamu dikosongkan
+      // supaya tidak terbaca oleh akun lain di perangkat yang sama.
+      const guest = readStored(STORAGE_KEY);
+      if (guest && !isEmptyData(guest)) {
+        next = guest;
+        try {
+          localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          /* abaikan */
+        }
+      } else {
+        next = emptyData();
+      }
+      created = true;
+    }
+
+    if (!next) {
+      next = emptyData();
+      created = true;
+    }
+
+    storageKeyRef.current = nextKey;
+    ownerRef.current = userId;
+    dataRef.current = next;
+    setOwnerId(userId);
+    setData(next);
+    return { created };
+  }, []);
+
   const value: StoreValue = {
     data,
+    ownerId,
+    openAccount,
     savedAt,
     saveError,
     update: (recipe) =>
