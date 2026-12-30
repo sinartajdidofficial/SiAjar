@@ -59,3 +59,34 @@ create policy "siajar_update_own" on public.siajar_records
 drop policy if exists "siajar_delete_own" on public.siajar_records;
 create policy "siajar_delete_own" on public.siajar_records
   for delete using (auth.uid() = user_id);
+
+-- ---------------------------------------------------------------------
+--  Penghapusan tuntas: aplikasi tidak mengirim perintah DELETE, melainkan
+--  baris bertanda `deleted = true` (penanda hapus). Trigger di bawah ini
+--  langsung menghapus baris tersebut, sehingga data yang dihapus di
+--  aplikasi tidak meninggalkan record di database.
+-- ---------------------------------------------------------------------
+create or replace function public.siajar_hard_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.siajar_records
+   where user_id = new.user_id
+     and table_name = new.table_name
+     and record_id = new.record_id;
+  return null;
+end;
+$$;
+
+drop trigger if exists siajar_records_hard_delete on public.siajar_records;
+create trigger siajar_records_hard_delete
+  after insert or update of deleted on public.siajar_records
+  for each row
+  when (new.deleted)
+  execute function public.siajar_hard_delete();
+
+-- Bersihkan record bertanda hapus yang mungkin sudah terlanjur tersimpan.
+delete from public.siajar_records where deleted = true;
