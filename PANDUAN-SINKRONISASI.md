@@ -55,3 +55,16 @@ nilainya sudah tertanam di hasil build.
   dan digabungkan ke data HP.
 - Bila dua perangkat mengubah data yang sama saat sama-sama offline, data yang
   dikirim paling akhir yang dipakai.
+
+## 5. Satu akun = satu data
+
+- Di perangkat yang sama, data setiap akun disimpan terpisah
+  (`siajar.data.v1.<id-akun>` di browser). Akun guru lain yang masuk di
+  perangkat itu tidak akan melihat data akun sebelumnya.
+- Data yang dipakai tanpa akun ("Lanjut tanpa akun") diambil alih oleh akun
+  pertama yang masuk di perangkat tersebut, lalu simpanan tamu dikosongkan.
+- Keluar dari akun akan menampilkan halaman masuk kembali — data akun tetap
+  tersimpan di perangkat dan di database, dan bisa dibuka lagi dengan masuk
+  memakai akun yang sama.
+- Akun yang belum pernah dibuka di perangkat akan menjalankan sinkron penuh
+  (mengambil seluruh data akun dari database), bukan hanya perubahannya.
