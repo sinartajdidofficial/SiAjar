@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarCheck,
   CalendarDays,
+  Cloud,
   GraduationCap,
   Home,
   LayoutGrid,
@@ -28,6 +29,9 @@ import Perangkat from "./pages/Perangkat";
 import ArchivePage from "./pages/Archive";
 import SettingsPage from "./pages/Settings";
 import Donation from "./pages/Donation";
+import SyncPage from "./pages/Sync";
+import AuthScreen from "./components/AuthScreen";
+import { SyncProvider, useSync } from "./lib/syncContext";
 
 interface NavItem {
   page: Page;
@@ -48,6 +52,7 @@ const MORE: NavItem[] = [
   { page: "jadwal", label: "Jadwal Ajar", short: "Jadwal", icon: CalendarDays },
   { page: "perangkat", label: "Perangkat Ajar", short: "Perangkat", icon: BookMarked },
   { page: "arsip", label: "Arsip & Semester", short: "Arsip", icon: ArchiveIcon },
+  { page: "sinkron", label: "Sinkronisasi Database", short: "Sinkron", icon: Cloud },
   { page: "pengaturan", label: "Pengaturan", short: "Atur", icon: SettingsIcon },
 ];
 
@@ -62,6 +67,7 @@ const PAGE_TITLES: Record<Page, string> = {
   arsip: "Arsip & Semester",
   pengaturan: "Pengaturan",
   donasi: "Donasi",
+  sinkron: "Sinkronisasi",
 };
 
 const PAGE_KEYS = Object.keys(PAGE_TITLES) as Page[];
@@ -248,6 +254,7 @@ function Shell() {
           {page === "perangkat" && <Perangkat nav={nav} />}
           {page === "arsip" && <ArchivePage />}
           {page === "pengaturan" && <SettingsPage nav={nav} />}
+          {page === "sinkron" && <SyncPage />}
           {page === "donasi" && <Donation onBack={() => nav(backPage)} />}
         </main>
       </div>
@@ -363,11 +370,51 @@ function Shell() {
   );
 }
 
+const GUEST_KEY = "siajar.guest.v1";
+
+/** Halaman awal: form masuk/daftar guru (bila Supabase sudah diatur), lalu aplikasi */
+function Gate() {
+  const sync = useSync();
+  const [guest, setGuest] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(GUEST_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  if (!sync.configured) return <Shell />;
+  if (sync.authLoading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-paper">
+        <p className="eyebrow text-slate-500">Memuat…</p>
+      </div>
+    );
+  }
+  if (!sync.user && !guest) {
+    return (
+      <AuthScreen
+        onSkip={() => {
+          try {
+            localStorage.setItem(GUEST_KEY, "1");
+          } catch {
+            /* abaikan */
+          }
+          setGuest(true);
+        }}
+      />
+    );
+  }
+  return <Shell />;
+}
+
 export default function App() {
   return (
     <StoreProvider>
       <ToastProvider>
-        <Shell />
+        <SyncProvider>
+          <Gate />
+        </SyncProvider>
       </ToastProvider>
     </StoreProvider>
   );
