@@ -188,9 +188,10 @@ export default function SyncPage() {
               <ShieldCheck size={18} />
             </span>
             <p className="desc text-[12.5px] leading-relaxed text-slate-600">
-              Data tetap disimpan di HP ini dan aplikasi tetap berjalan tanpa internet. Setiap
-              perubahan — termasuk penghapusan — diberi penanda lalu dikirim otomatis ke database
-              online saat ada sinyal, sehingga HP dan komputer Anda berisi data yang sama.
+              Data akun Anda disimpan di HP ini dan di database online, terpisah dari akun lain yang
+              dipakai di perangkat yang sama. Setiap perubahan — termasuk penghapusan — dikirim
+              otomatis ke database saat ada sinyal, sehingga HP dan komputer Anda berisi data yang
+              sama.
             </p>
           </Card>
         </>
@@ -199,7 +200,7 @@ export default function SyncPage() {
       {confirmOut && (
         <ConfirmDialog
           title="Keluar dari akun?"
-          message="Data di HP ini tetap tersimpan dan bisa dipakai tanpa akun. Sinkronisasi berhenti sampai Anda masuk kembali."
+          message="Data akun ini tetap tersimpan di perangkat dan di database online — masuk lagi untuk membukanya. Akun lain yang masuk di perangkat ini akan mulai dengan datanya sendiri."
           confirmLabel="Keluar"
           onCancel={() => setConfirmOut(false)}
           onConfirm={() => {
