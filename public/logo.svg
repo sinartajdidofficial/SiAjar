@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SiAjar">
+  <rect width="512" height="512" rx="112" fill="#15140f"/>
+  <g fill="none" stroke="#f6f3e9" stroke-width="64" stroke-linecap="round">
+    <path d="M256 116 L148 394"/>
+    <path d="M256 116 L364 394"/>
+  </g>
+  <path d="M198 306 H314" fill="none" stroke="#86995f" stroke-width="46" stroke-linecap="round"/>
+</svg>
