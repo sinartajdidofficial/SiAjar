@@ -1,12 +1,8 @@
-[
-  {
-    "relation": ["delegate_permission/common.handle_all_urls"],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "GANTI_DENGAN_PACKAGE_NAME_PWABUILDER",
-      "sha256_cert_fingerprints": [
-        "GANTI_DENGAN_SHA256_FINGERPRINT_DARI_PWABUILDER"
-      ]
-    }
-  }
-]
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "my.siajar.id",
+        "sha256_cert_fingerprints": ["E6:8E:4B:83:42:E9:AD:33:DD:83:F4:7E:0E:0C:B6:EC:6A:33:46:40:39:C3:06:D0:97:56:71:5C:7B:D0:2D:E4"]
+      }
+    }]
