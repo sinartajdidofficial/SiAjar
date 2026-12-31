@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowLeft,
+  Download,
+  FileSpreadsheet,
   GraduationCap,
   Pencil,
   Plus,
   Search,
   Trash2,
+  Upload,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -14,6 +17,12 @@ import { CLASS_COLORS, colorOf, demoData } from "../lib/seed";
 import { classStudents } from "../lib/stats";
 import type { ClassRoom, Student } from "../lib/types";
 import { avatarColor, cn, initials, uid } from "../lib/utils";
+import {
+  downloadStudentTemplate,
+  parseStudentWorkbook,
+  type ParsedStudent,
+  type StudentSheetResult,
+} from "../lib/studentsExcel";
 import {
   Badge,
   Button,
@@ -43,6 +52,7 @@ export default function Classes({
   const [classModal, setClassModal] = useState<{ mode: "new" } | { mode: "edit"; cls: ClassRoom } | null>(null);
   const [studentModal, setStudentModal] = useState<{ mode: "new"; classId: string } | { mode: "edit"; student: Student } | null>(null);
   const [confirm, setConfirm] = useState<null | { kind: "class"; id: string } | { kind: "student"; id: string } | { kind: "demo" }>(null);
+  const [importClassId, setImportClassId] = useState<string | null>(null);
 
   const selected = data.classes.find((c) => c.id === openClassId) ?? null;
 
@@ -79,6 +89,23 @@ export default function Classes({
     });
     toast(id ? "Data siswa diperbarui" : "Siswa ditambahkan");
     setStudentModal(null);
+  };
+
+  const importStudents = (classId: string, rows: ParsedStudent[]) => {
+    if (rows.length === 0) return;
+    update((d) => {
+      for (const r of rows) {
+        d.students.push({
+          id: uid("std"),
+          name: r.name,
+          nis: r.nis,
+          gender: r.gender,
+          classId,
+        });
+      }
+    });
+    toast(`${rows.length} siswa ditambahkan`);
+    setImportClassId(null);
   };
 
   const doDeleteClass = (id: string) => {
@@ -180,22 +207,40 @@ export default function Classes({
           </div>
         </Card>
 
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="display text-[17px] text-slate-900">Daftar siswa</h2>
-          <Button size="sm" onClick={() => setStudentModal({ mode: "new", classId: selected.id })}>
-            <UserPlus size={15} /> Tambah siswa
-          </Button>
+          <div className="flex shrink-0 gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setImportClassId(selected.id)}
+            >
+              <FileSpreadsheet size={15} /> Impor Excel
+            </Button>
+            <Button size="sm" onClick={() => setStudentModal({ mode: "new", classId: selected.id })}>
+              <UserPlus size={15} /> Tambah siswa
+            </Button>
+          </div>
         </div>
 
         {students.length === 0 ? (
           <EmptyState
             icon={Users}
             title="Belum ada siswa di kelas ini"
-            desc="Tambahkan nama siswa agar bisa diabsen dan diberi nilai."
+            desc="Tambahkan nama siswa agar bisa diabsen dan diberi nilai — satu per satu atau sekaligus dari berkas Excel."
             action={
-              <Button onClick={() => setStudentModal({ mode: "new", classId: selected.id })}>
-                <UserPlus size={16} /> Tambah siswa
-              </Button>
+              <div className="flex flex-col items-center gap-2">
+                <Button onClick={() => setStudentModal({ mode: "new", classId: selected.id })}>
+                  <UserPlus size={16} /> Tambah siswa
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setImportClassId(selected.id)}
+                  className="text-[13px] font-semibold text-indigo-600 hover:underline"
+                >
+                  Atau impor daftar siswa dari Excel
+                </button>
+              </div>
             }
           />
         ) : (
@@ -256,6 +301,14 @@ export default function Classes({
             className_={selected.name}
             onClose={() => setStudentModal(null)}
             onSave={saveStudent}
+          />
+        )}
+        {importClassId === selected.id && (
+          <ImportStudentsModal
+            className_={selected.name}
+            existing={students}
+            onClose={() => setImportClassId(null)}
+            onImport={(rows) => importStudents(selected.id, rows)}
           />
         )}
         {confirm && (
@@ -496,6 +549,129 @@ function ClassForm({
             placeholder="Contoh: Ruang 12, hari Senin jam pertama"
           />
         </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function ImportStudentsModal({
+  className_,
+  existing,
+  onClose,
+  onImport,
+}: {
+  className_: string;
+  existing: Student[];
+  onClose: () => void;
+  onImport: (rows: ParsedStudent[]) => void;
+}) {
+  const toast = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<StudentSheetResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const download = async () => {
+    try {
+      await downloadStudentTemplate();
+      toast("Template Excel diunduh");
+    } catch {
+      toast("Template gagal dibuat", "error");
+    }
+  };
+
+  const onFile = async (file: File) => {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const res = await parseStudentWorkbook(buffer, existing.map((s) => s.nis));
+      if (res.rows.length > 0) {
+        setResult(res);
+      } else if (res.duplicates > 0) {
+        setError("Semua siswa di berkas itu sudah ada di kelas ini (NIS sama).");
+      } else if (res.examples > 0) {
+        setError("Yang terbaca hanya baris contoh. Isi nama siswa di bawah baris judul, lalu unggah lagi.");
+      } else {
+        setError("Tidak ada nama siswa yang terbaca. Pastikan kolomnya Nama, NIS, dan Jenis Kelamin.");
+      }
+    } catch {
+      setError("Berkas tidak dapat dibaca. Gunakan template Excel (.xlsx) yang disediakan.");
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const ready = result?.rows.length ?? 0;
+
+  return (
+    <Modal
+      title="Impor siswa dari Excel"
+      subtitle={className_}
+      onClose={onClose}
+      footer={
+        ready > 0 && result ? (
+          <Button full size="lg" onClick={() => onImport(result.rows)}>
+            <UserPlus size={17} /> Tambahkan {ready} siswa
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="space-y-3.5">
+        <ol className="desc space-y-1 rounded-[10px] border border-slate-200 bg-slate-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-slate-600">
+          <li>1. Unduh template, lalu isi kolom Nama, NIS, dan Jenis Kelamin (L/P).</li>
+          <li>2. Hapus baris contoh, lalu simpan sebagai Excel (.xlsx).</li>
+          <li>3. Pilih berkasnya di bawah ini — siswa langsung masuk ke kelas ini.</li>
+        </ol>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button variant="secondary" full onClick={() => void download()}>
+            <Download size={16} /> Unduh template
+          </Button>
+          <Button full disabled={busy} onClick={() => fileRef.current?.click()}>
+            <Upload size={16} /> {busy ? "Membaca…" : "Pilih berkas Excel"}
+          </Button>
+        </div>
+
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+          className="hidden"
+          aria-label="Pilih berkas Excel daftar siswa"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void onFile(file);
+          }}
+        />
+
+        {error && (
+          <p
+            role="alert"
+            className="desc rounded-[10px] border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[12.5px] leading-relaxed font-semibold text-rose-700"
+          >
+            {error}
+          </p>
+        )}
+
+        {result && (
+          <div className="rounded-[10px] border border-emerald-200 bg-emerald-50 px-3.5 py-3">
+            <p className="text-[13px] font-bold tracking-tight text-emerald-900">
+              {ready} siswa siap ditambahkan
+            </p>
+            <ul className="desc mt-1 space-y-0.5 text-[12px] leading-relaxed text-emerald-800">
+              {result.duplicates > 0 && <li>• {result.duplicates} baris dilewati (NIS sudah ada)</li>}
+              {result.withoutName > 0 && <li>• {result.withoutName} baris dilewati (nama kosong)</li>}
+              {result.examples > 0 && <li>• {result.examples} baris contoh dilewati</li>}
+            </ul>
+            <p className="desc mt-2 text-[12px] leading-relaxed text-emerald-800">
+              {result.rows.slice(0, 3).map((r) => r.name).join(", ")}
+              {ready > 3 ? `, dan ${ready - 3} lainnya` : ""}
+            </p>
+          </div>
+        )}
       </div>
     </Modal>
   );
