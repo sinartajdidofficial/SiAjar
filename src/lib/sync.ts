@@ -5,50 +5,64 @@ import { supabase } from "./supabase";
 /* ------------------------------------------------------------------ *
  *  Sinkronisasi dua arah dengan Supabase (PostgreSQL)
  *
+ *  Skema hemat baris: 1 akun = 13 baris di tabel `siajar_docs`
+ *  (12 kumpulan data + 1 pengaturan). Setiap baris memuat seluruh data
+ *  kumpulannya (array JSON) beserta penanda hapusnya, sehingga jumlah
+ *  baris di database tidak bertambah walau data bertambah banyak.
+ *
  *  Data tetap disimpan di HP (localStorage) dan aplikasi tetap jalan
- *  tanpa internet. Setiap perubahan sudah diberi penanda waktu
- *  (`updatedAt`) dan setiap penghapusan dicatat sebagai tombstone
- *  (lihat `stampChanges` di store.tsx). Saat perangkat online:
- *    1. perubahan lokal dikirim ke tabel `siajar_records` di Supabase,
- *    2. perubahan dari perangkat lain diambil dan digabungkan ke data HP.
+ *  tanpa internet. Saat perangkat online:
+ *    1. dokumen yang berubah di database diambil lalu digabungkan,
+ *    2. dokumen yang isinya berbeda dari database dikirim ulang.
+ *
+ *  Penggabungan memakai aturan "yang penandanya paling baru menang"
+ *  (per data), dan penghapusan memakai penanda tombstone. Aturannya
+ *  sama di semua perangkat sehingga hasil akhirnya selalu sama.
  * ------------------------------------------------------------------ */
 
-export const REMOTE_TABLE = "siajar_records";
-const SETTINGS_ROW_ID = "app";
-const CHUNK_ROWS = 120;
-const CHUNK_CHARS = 400_000;
-const PAGE_SIZE = 1000;
+export const REMOTE_TABLE = "siajar_docs";
+const SETTINGS_DOC = "settings";
 
-export interface RemoteRow {
+/** 13 dokumen per akun: pengaturan + 12 kumpulan data */
+export const DOC_TABLES = [SETTINGS_DOC, ...RECORD_TABLES] as const;
+
+export interface RemoteDoc {
   table_name: string;
-  record_id: string;
   data: unknown;
-  deleted: boolean;
+  tombstones: unknown;
   updated_at: string;
 }
 
-export interface PendingRow {
-  table_name: string;
-  record_id: string;
+export interface TombstoneMark {
+  id: string;
+  at: number;
+}
+
+export interface LocalDoc {
+  /** array data (atau objek pengaturan untuk "settings") — sudah diurutkan */
   data: unknown;
-  deleted: boolean;
+  tombstones: TombstoneMark[];
 }
 
 export interface SyncMeta {
-  /** waktu (jam perangkat) saat sinkron terakhir dimulai — acuan perubahan baru */
+  /** waktu (jam perangkat) sinkron terakhir */
   lastSyncAt?: number;
   /** waktu server (ISO) baris terakhir yang sudah diambil */
   lastServerAt?: string;
   /** waktu (jam perangkat) sinkron terakhir berhasil */
   lastSuccessAt?: number;
+  /** sidik isi tiap dokumen yang sudah sama dengan isi database */
+  hashes?: Record<string, string>;
 }
 
 export interface SyncResult {
   data: AppData;
   meta: SyncMeta;
-  /** true bila data lokal berubah karena penggabungan / pembersihan */
+  /** true bila data lokal berubah karena penggabungan */
   changed: boolean;
+  /** jumlah dokumen yang dikirim ke database */
   pushed: number;
+  /** jumlah dokumen yang diambil dari database */
   pulled: number;
 }
 
@@ -87,41 +101,13 @@ export function saveSyncMeta(userId: string, meta: SyncMeta): void {
   writeMetaMap(map);
 }
 
-/* ---------------- perubahan lokal yang belum terkirim ---------------- */
+/* ---------------- hitungan perubahan untuk ditampilkan ---------------- */
 
 function isDirtySince(since: number | undefined, at: number | undefined): boolean {
   return since === undefined || (at ?? 0) > since;
 }
 
-/** Semua perubahan lokal yang belum terkirim ke database online */
-export function pendingRowsOf(data: AppData, meta: SyncMeta): PendingRow[] {
-  const since = meta.lastSyncAt;
-  const rows: PendingRow[] = [];
-
-  if (isDirtySince(since, data.settings.updatedAt)) {
-    rows.push({
-      table_name: "settings",
-      record_id: SETTINGS_ROW_ID,
-      data: data.settings,
-      deleted: false,
-    });
-  }
-  for (const table of RECORD_TABLES) {
-    for (const rec of data[table] as Array<{ id: string; updatedAt?: number }>) {
-      if (isDirtySince(since, rec.updatedAt)) {
-        rows.push({ table_name: table, record_id: rec.id, data: rec, deleted: false });
-      }
-    }
-  }
-  for (const t of data.tombstones) {
-    if (isDirtySince(since, t.at)) {
-      rows.push({ table_name: t.table, record_id: t.id, data: null, deleted: true });
-    }
-  }
-  return rows;
-}
-
-/** Jumlah perubahan yang menunggu dikirim (untuk ditampilkan di menu) */
+/** Jumlah perubahan lokal yang belum terkirim (untuk ditampilkan di menu) */
 export function pendingCountOf(data: AppData, meta: SyncMeta): number {
   const since = meta.lastSyncAt;
   let count = 0;
@@ -137,40 +123,264 @@ export function pendingCountOf(data: AppData, meta: SyncMeta): number {
   return count;
 }
 
-/* ---------------- pengiriman ke Supabase ---------------- */
+/* ---------------- bentuk dokumen & sidik isinya ---------------- */
 
-function chunksBySize(rows: PendingRow[]): PendingRow[][] {
-  const chunks: PendingRow[][] = [];
-  let current: PendingRow[] = [];
+/** String JSON dengan kunci objek terurut — supaya isi yang sama selalu
+ *  menghasilkan teks yang sama, walau urutan kuncinya berbeda (jsonb
+ *  di PostgreSQL tidak menyimpan urutan kunci). */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + stableStringify(obj[k])).join(",") + "}";
+}
+
+/** Sidik (hash) 64-bit dari sebuah teks — cukup untuk mendeteksi perubahan */
+function hashString(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (
+    (h2 >>> 0).toString(16).padStart(8, "0") +
+    (h1 >>> 0).toString(16).padStart(8, "0") +
+    ":" +
+    text.length.toString(36)
+  );
+}
+
+function byId(a: { id: string }, b: { id: string }): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** Bentuk baku sebuah dokumen: data terurut menurut id, tombstone terurut */
+function normalizeDoc(table: string, data: unknown, tombstones: unknown): LocalDoc {
+  if (table === SETTINGS_DOC) {
+    const obj =
+      data && typeof data === "object" && !Array.isArray(data) ? (data as Settings) : ({} as Settings);
+    return { data: obj, tombstones: [] };
+  }
+  const items = (Array.isArray(data) ? data : []) as Array<{ id?: unknown }>;
+  const sortedItems = items
+    .filter((r) => r && typeof (r as { id?: unknown }).id === "string")
+    .map((r) => r as { id: string })
+    .sort(byId);
+
+  const marks = (Array.isArray(tombstones) ? tombstones : []) as Array<{ id?: unknown; at?: unknown }>;
+  const sortedMarks: TombstoneMark[] = marks
+    .filter((t) => t && typeof t.id === "string")
+    .map((t) => ({ id: String(t.id), at: Number(t.at) || 0 }))
+    .sort((a, b) => byId(a, b) || a.at - b.at);
+
+  return { data: sortedItems, tombstones: sortedMarks };
+}
+
+/** Dokumen milik data lokal untuk satu tabel */
+export function localDocOf(data: AppData, table: string): LocalDoc {
+  if (table === SETTINGS_DOC) return { data: data.settings, tombstones: [] };
+  const items = (data[table as RecordTable] ?? []) as unknown[];
+  const marks = data.tombstones.filter((t) => t.table === table).map((t) => ({ id: t.id, at: t.at }));
+  return normalizeDoc(table, items, marks);
+}
+
+function hashDoc(doc: LocalDoc): string {
+  return hashString(stableStringify({ data: doc.data, tombstones: doc.tombstones }));
+}
+
+function isKnownDoc(table: string): boolean {
+  return (DOC_TABLES as readonly string[]).includes(table);
+}
+
+function cloneData(data: AppData): AppData {
+  return typeof structuredClone === "function"
+    ? structuredClone(data)
+    : (JSON.parse(JSON.stringify(data)) as AppData);
+}
+
+/* ---------------- penggabungan dokumen dari server ---------------- */
+
+type Candidate = {
+  time: number;
+  kind: "record" | "tomb";
+  json: string;
+  at?: number;
+  record?: { id: string; updatedAt?: number };
+};
+
+/** Apakah calon `a` mengalahkan calon `b`? Aturannya harus sama di semua
+ *  perangkat agar hasil penggabungan selalu konvergen. */
+function beats(a: Candidate, b: Candidate): boolean {
+  if (a.time !== b.time) return a.time > b.time;
+  if (a.kind !== b.kind) return a.kind === "tomb"; // penghapusan menang bila seri
+  if (a.kind === "record") return a.json > b.json;
+  return false;
+}
+
+/** Gabungkan satu dokumen dari database ke data lokal (mengubah `target`) */
+function mergeDoc(target: AppData, table: string, remote: LocalDoc): void {
+  if (table === SETTINGS_DOC) {
+    const remoteSettings = remote.data as Settings | null;
+    if (!remoteSettings || typeof remoteSettings !== "object") return;
+    const localSettings = target.settings;
+    const lt = localSettings.updatedAt ?? 0;
+    const rt = remoteSettings.updatedAt ?? 0;
+    const remoteWins =
+      rt > lt || (rt === lt && stableStringify(remoteSettings) > stableStringify(localSettings));
+    if (remoteWins) target.settings = { ...remoteSettings };
+    return;
+  }
+
+  const localItems = target[table as RecordTable] as Array<{ id: string; updatedAt?: number }>;
+  const remoteItems = (Array.isArray(remote.data) ? remote.data : []) as Array<{
+    id: string;
+    updatedAt?: number;
+  }>;
+
+  const localById = new Map(localItems.map((r) => [r.id, r]));
+  const remoteById = new Map(remoteItems.map((r) => [r.id, r]));
+
+  const localTombBy = new Map<string, number>();
+  for (const t of target.tombstones) if (t.table === table) localTombBy.set(t.id, t.at);
+  const remoteTombBy = new Map<string, number>();
+  for (const t of remote.tombstones) remoteTombBy.set(t.id, t.at);
+
+  const ids = new Set<string>([
+    ...localById.keys(),
+    ...remoteById.keys(),
+    ...localTombBy.keys(),
+    ...remoteTombBy.keys(),
+  ]);
+
+  for (const id of ids) {
+    const candidates: Candidate[] = [];
+
+    const localRec = localById.get(id);
+    if (localRec) {
+      candidates.push({
+        time: localRec.updatedAt ?? 0,
+        kind: "record",
+        json: stableStringify(localRec),
+        record: localRec,
+      });
+    }
+    const remoteRec = remoteById.get(id);
+    if (remoteRec) {
+      candidates.push({
+        time: remoteRec.updatedAt ?? 0,
+        kind: "record",
+        json: stableStringify(remoteRec),
+        record: remoteRec,
+      });
+    }
+    const localTomb = localTombBy.get(id);
+    if (localTomb !== undefined) {
+      candidates.push({ time: localTomb, kind: "tomb", json: "", at: localTomb });
+    }
+    const remoteTomb = remoteTombBy.get(id);
+    if (remoteTomb !== undefined) {
+      candidates.push({ time: remoteTomb, kind: "tomb", json: "", at: remoteTomb });
+    }
+
+    let winner = candidates[0];
+    for (const c of candidates) if (beats(c, winner)) winner = c;
+
+    if (winner.kind === "tomb") {
+      const at = winner.at ?? winner.time;
+      const idx = localItems.findIndex((r) => r.id === id);
+      if (idx >= 0) localItems.splice(idx, 1);
+
+      const existing = localTombBy.get(id);
+      if (existing === undefined) {
+        target.tombstones.push({ table, id, at });
+        localTombBy.set(id, at);
+      } else if (existing < at) {
+        for (const t of target.tombstones) {
+          if (t.table === table && t.id === id) t.at = at;
+        }
+        localTombBy.set(id, at);
+      }
+      continue;
+    }
+
+    const record = winner.record;
+    if (!record) continue;
+
+    const local = localById.get(id);
+    if (!local || stableStringify(local) !== winner.json) {
+      const idx = localItems.findIndex((r) => r.id === id);
+      if (idx >= 0) localItems[idx] = record;
+      else localItems.push(record);
+      localById.set(id, record);
+    }
+
+    // data hidup lagi → penanda hapusnya dibuang
+    if (localTombBy.has(id)) {
+      for (let i = target.tombstones.length - 1; i >= 0; i--) {
+        const t = target.tombstones[i];
+        if (t.table === table && t.id === id) target.tombstones.splice(i, 1);
+      }
+      localTombBy.delete(id);
+    }
+  }
+}
+
+/* ---------------- permintaan ke Supabase ---------------- */
+
+async function fetchDocs(userId: string, sinceIso?: string): Promise<RemoteDoc[]> {
+  if (!supabase) return [];
+  let query = supabase
+    .from(REMOTE_TABLE)
+    .select("table_name,data,tombstones,updated_at")
+    .eq("user_id", userId);
+  if (sinceIso) query = query.gt("updated_at", sinceIso);
+  const { data, error } = await query.order("updated_at", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as RemoteDoc[];
+}
+
+interface PushDoc {
+  table_name: string;
+  data: unknown;
+  tombstones: TombstoneMark[];
+}
+
+function batchesBySize(docs: PushDoc[]): PushDoc[][] {
+  const chunks: PushDoc[][] = [];
+  let current: PushDoc[] = [];
   let size = 0;
-  for (const row of rows) {
-    const rowSize = JSON.stringify(row.data ?? null).length + 200;
-    if (current.length >= CHUNK_ROWS || (current.length > 0 && size + rowSize > CHUNK_CHARS)) {
+  for (const doc of docs) {
+    const docSize = JSON.stringify(doc.data ?? null).length + 500;
+    if (current.length > 0 && size + docSize > 400_000) {
       chunks.push(current);
       current = [];
       size = 0;
     }
-    current.push(row);
-    size += rowSize;
+    current.push(doc);
+    size += docSize;
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
 }
 
-async function pushRows(userId: string, rows: PendingRow[]): Promise<string | null> {
-  if (!supabase || rows.length === 0) return null;
+async function pushDocs(userId: string, docs: PushDoc[]): Promise<string | null> {
+  if (!supabase || docs.length === 0) return null;
   let latest: string | null = null;
-  for (const chunk of chunksBySize(rows)) {
-    const payload = chunk.map((r) => ({
+  for (const chunk of batchesBySize(docs)) {
+    const payload = chunk.map((d) => ({
       user_id: userId,
-      table_name: r.table_name,
-      record_id: r.record_id,
-      data: r.data,
-      deleted: r.deleted,
+      table_name: d.table_name,
+      data: d.data,
+      tombstones: d.tombstones,
     }));
     const { data, error } = await supabase
       .from(REMOTE_TABLE)
-      .upsert(payload, { onConflict: "user_id,table_name,record_id" })
+      .upsert(payload, { onConflict: "user_id,table_name" })
       .select("updated_at");
     if (error) throw error;
     for (const row of (data ?? []) as Array<{ updated_at: string }>) {
@@ -180,101 +390,7 @@ async function pushRows(userId: string, rows: PendingRow[]): Promise<string | nu
   return latest;
 }
 
-async function fetchRows(userId: string, sinceIso?: string): Promise<RemoteRow[]> {
-  if (!supabase) return [];
-  const all: RemoteRow[] = [];
-  for (let page = 0; page < 500; page++) {
-    const from = page * PAGE_SIZE;
-    let query = supabase
-      .from(REMOTE_TABLE)
-      .select("table_name,record_id,data,deleted,updated_at")
-      .eq("user_id", userId);
-    if (sinceIso) query = query.gt("updated_at", sinceIso);
-    const { data, error } = await query
-      .order("updated_at", { ascending: true })
-      .order("table_name", { ascending: true })
-      .order("record_id", { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
-    if (error) throw error;
-    const rows = (data ?? []) as RemoteRow[];
-    all.push(...rows);
-    if (rows.length < PAGE_SIZE) break;
-  }
-  return all;
-}
-
-/* ---------------- penggabungan data dari server ke HP ---------------- */
-
-function withoutUpdatedAt(value: unknown): string {
-  if (!value || typeof value !== "object") return JSON.stringify(value);
-  const copy: Record<string, unknown> = { ...(value as Record<string, unknown>) };
-  delete copy.updatedAt;
-  return JSON.stringify(copy);
-}
-
-function cloneData(data: AppData): AppData {
-  return typeof structuredClone === "function"
-    ? structuredClone(data)
-    : (JSON.parse(JSON.stringify(data)) as AppData);
-}
-
-/**
- * Gabungkan baris dari database online ke data lokal.
- * `stamp` dipakai sebagai `updatedAt` pengganti agar data hasil unduhan
- * tidak dianggap perubahan baru yang perlu dikirim ulang.
- */
-export function applyRemoteRows(
-  data: AppData,
-  rows: RemoteRow[],
-  stamp: number,
-): { data: AppData; applied: number } {
-  const next = cloneData(data);
-  let applied = 0;
-
-  for (const row of rows) {
-    if (row.table_name === "settings") {
-      if (row.deleted) continue;
-      const incoming = row.data as Settings | null;
-      if (!incoming || typeof incoming !== "object") continue;
-      if (withoutUpdatedAt(next.settings) === withoutUpdatedAt(incoming)) continue;
-      next.settings = { ...incoming, updatedAt: stamp };
-      applied++;
-      continue;
-    }
-
-    if (!RECORD_TABLES.includes(row.table_name as RecordTable)) continue;
-    const table = row.table_name as RecordTable;
-    const list = next[table] as Array<{ id: string; updatedAt?: number }>;
-    const idx = list.findIndex((r) => r.id === row.record_id);
-
-    if (row.deleted) {
-      if (idx >= 0) {
-        list.splice(idx, 1);
-        applied++;
-      }
-      next.tombstones = next.tombstones.filter(
-        (t) => !(t.table === table && t.id === row.record_id),
-      );
-      continue;
-    }
-
-    const incoming = row.data as { id: string } | null;
-    if (!incoming || typeof incoming !== "object") continue;
-    if (idx >= 0 && withoutUpdatedAt(list[idx]) === withoutUpdatedAt(incoming)) continue;
-
-    const record = { ...incoming, id: row.record_id, updatedAt: stamp };
-    if (idx >= 0) list[idx] = record;
-    else list.push(record);
-    next.tombstones = next.tombstones.filter(
-      (t) => !(t.table === table && t.id === row.record_id),
-    );
-    applied++;
-  }
-
-  return { data: next, applied };
-}
-
-/* ---------------- proses sinkronisasi lengkap ---------------- */
+/* ---------------- satu putaran sinkronisasi ---------------- */
 
 export async function syncWithSupabase(
   userId: string,
@@ -283,70 +399,62 @@ export async function syncWithSupabase(
 ): Promise<SyncResult> {
   if (!supabase) throw new Error("Supabase belum diatur");
 
-  const stamp = Date.now();
-  const first = meta.lastSyncAt === undefined;
-  let next = data;
+  let working: AppData | null = null;
   let changed = false;
   let pulled = 0;
   let pushed = 0;
   let serverAt = meta.lastServerAt;
+  const hashes: Record<string, string> = { ...(meta.hashes ?? {}) };
 
   const advanceServerAt = (iso?: string | null) => {
     if (!iso) return;
     if (!serverAt || iso > serverAt) serverAt = iso;
   };
 
-  if (first) {
-    // Sinkron pertama akun ini: ambil seluruh data yang ada di server,
-    // gabungkan (data server yang menang bila id sama), lalu unggah sisanya.
-    const remote = await fetchRows(userId);
-    if (remote.length > 0) {
-      const merged = applyRemoteRows(next, remote, stamp);
-      if (merged.applied > 0) {
-        next = merged.data;
-        changed = true;
-      }
-      pulled = merged.applied;
-      for (const row of remote) advanceServerAt(row.updated_at);
-    }
+  // 1) Ambil dokumen yang berubah di database, lalu gabungkan ke data HP
+  const remoteDocs = await fetchDocs(userId, meta.lastServerAt);
+  for (const row of remoteDocs) {
+    if (!isKnownDoc(row.table_name)) continue;
+    const remoteDoc = normalizeDoc(row.table_name, row.data, row.tombstones);
+
+    const target = working ?? (working = cloneData(data));
+    const before = hashDoc(localDocOf(target, row.table_name));
+    mergeDoc(target, row.table_name, remoteDoc);
+    const after = hashDoc(localDocOf(target, row.table_name));
+    if (after !== before) changed = true;
+
+    // isi database untuk tabel ini sekarang = dokumen yang baru diambil
+    hashes[row.table_name] = hashDoc(remoteDoc);
+    pulled++;
+    advanceServerAt(row.updated_at);
   }
 
-  // Kirim perubahan lokal (pada sinkron pertama: seluruh data lokal)
-  const pending = pendingRowsOf(next, {
-    ...meta,
-    lastSyncAt: first ? undefined : meta.lastSyncAt,
-  });
-  if (pending.length > 0) {
-    const pushedIso = await pushRows(userId, pending);
+  // 2) Kirim dokumen yang isinya berbeda dari isi database
+  const current = working ?? data;
+  const toPush: PushDoc[] = [];
+  const pushHashes = new Map<string, string>();
+  for (const table of DOC_TABLES) {
+    const doc = localDocOf(current, table);
+    const h = hashDoc(doc);
+    if (hashes[table] === h) continue;
+    toPush.push({ table_name: table, data: doc.data, tombstones: doc.tombstones });
+    pushHashes.set(table, h);
+  }
+
+  if (toPush.length > 0) {
+    const pushedIso = await pushDocs(userId, toPush);
     advanceServerAt(pushedIso);
-    pushed = pending.length;
-    // tombstone yang sudah terkirim tidak perlu disimpan lagi
-    const remaining = next.tombstones.filter((t) => !isDirtySince(first ? undefined : meta.lastSyncAt, t.at));
-    if (remaining.length !== next.tombstones.length) {
-      next = { ...next, tombstones: remaining };
-      changed = true;
-    }
+    pushed = toPush.length;
+    for (const [table, h] of pushHashes) hashes[table] = h;
   }
 
-  if (!first) {
-    // Ambil perubahan dari perangkat lain sejak pengambilan terakhir
-    const remote = await fetchRows(userId, serverAt);
-    if (remote.length > 0) {
-      const merged = applyRemoteRows(next, remote, stamp);
-      if (merged.applied > 0) {
-        next = merged.data;
-        changed = true;
-      }
-      pulled += merged.applied;
-      for (const row of remote) advanceServerAt(row.updated_at);
-    }
-  }
-
+  const now = Date.now();
   const nextMeta: SyncMeta = {
-    lastSyncAt: stamp,
+    lastSyncAt: now,
     lastServerAt: serverAt,
-    lastSuccessAt: Date.now(),
+    lastSuccessAt: now,
+    hashes,
   };
 
-  return { data: next, meta: nextMeta, changed, pushed, pulled };
+  return { data: current, meta: nextMeta, changed, pushed, pulled };
 }

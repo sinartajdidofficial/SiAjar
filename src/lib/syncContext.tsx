@@ -281,7 +281,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         // sudah terkirim, tetapi jangan majukan batas unduhan server supaya
         // perubahan dari perangkat lain diambil pada putaran berikutnya.
         const partial: SyncMeta = {
-          lastSyncAt: result.meta.lastSyncAt,
+          ...result.meta,
+          // batas unduhan server tidak dimajukan; sidik dokumen (hashes)
+          // tetap dipakai supaya dokumen yang sudah terkirim tidak dikirim ulang
           lastServerAt: meta.lastServerAt,
           lastSuccessAt: Date.now(),
         };
